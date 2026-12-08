@@ -370,9 +370,12 @@ async fn extract_deps(
     let self_path = url.to_file_path().unwrap();
 
     let mut range = Range::new(Position::new(0, 0), Position::new(100, 0));
+    range.end.line = range.end.line.min(num_lines as u32 + 1);
 
     loop {
-        range.end.line = range.end.line.min(num_lines as u32);
+        if range.start.line == range.end.line {
+            break;
+        }
 
         let tokens = match lsp.semantic_tokens(url, range).await {
             Ok(Some(SemanticTokensRangeResult::Tokens(v))) => v.data,
@@ -382,10 +385,7 @@ async fn extract_deps(
 
         range.start = range.end;
         range.end.line += 100;
-
-        if tokens.is_empty() {
-            break;
-        }
+        range.end.line = range.end.line.min(num_lines as u32 + 1);
 
         let mut pos = Position::new(0, 0);
         for token in tokens {
