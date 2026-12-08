@@ -84,8 +84,7 @@ impl Client {
                             token_types: vec![
                                 SemanticTokenType::FUNCTION,
                                 SemanticTokenType::METHOD,
-                                SemanticTokenType::STRUCT,
-                                SemanticTokenType::CLASS,
+                                SemanticTokenType::TYPE,
                                 SemanticTokenType::VARIABLE,
                             ],
                             ..Default::default()
