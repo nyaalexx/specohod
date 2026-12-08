@@ -97,25 +97,35 @@ async fn main() -> Result<()> {
         )
         .build();
 
-    for entry in walk {
-        let entry = entry?;
-        if !entry.file_type().is_some_and(|s| s.is_file()) {
-            continue;
-        }
+    let mut files = walk
+        .map(|res| res.map_err(anyhow::Error::from))
+        .filter(|res| match &res {
+            // by a strict Go convention, all test files are suffixed with _test
+            Ok(entry)
+                if args.skip_tests
+                    && entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|s| s.ends_with("_test.go")) =>
+            {
+                false
+            }
 
-        // by a strict Go convention, all test files are suffixed with _test
-        if args.skip_tests
-            && entry
-                .file_name()
-                .to_str()
-                .is_some_and(|s| s.ends_with("_test.go"))
-        {
-            continue;
-        }
+            // skip non-files
+            Ok(entry) if entry.file_type().is_none_or(|s| !s.is_file()) => false,
 
-        let url = Url::from_file_path(entry.path()).unwrap();
-        let file_path = entry.path().to_owned();
-        let rel_path = entry.path().strip_prefix(&root_dir)?;
+            _ => true,
+        })
+        .map(|res| res.map(|entry| entry.into_path()))
+        .collect::<Result<Vec<_>>>()?;
+
+    files.sort_unstable();
+
+    let file_set = files.iter().cloned().collect::<HashSet<_>>();
+
+    for file_path in &files {
+        let url = Url::from_file_path(file_path).unwrap();
+        let rel_path = file_path.strip_prefix(&root_dir)?;
         let package_path = rel_path.parent().unwrap().to_string_lossy().to_string();
 
         tracing::info!("Processing {}", rel_path.display());
@@ -126,7 +136,7 @@ async fn main() -> Result<()> {
         lsp.open_document(&url, text).await?;
 
         let symbols = extract_public_symbols(&mut lsp, &url).await?;
-        let dependencies = extract_deps(&mut lsp, &root_dir, &url, num_lines).await?;
+        let dependencies = extract_deps(&mut lsp, &root_dir, &url, num_lines, &file_set).await?;
 
         lsp.close_document(&url).await?;
 
@@ -138,16 +148,16 @@ async fn main() -> Result<()> {
 
         let deps = schema::ModuleDeps {
             package_path,
-            file_path,
+            file_path: file_path.clone(),
             dependencies,
         };
 
         let facts_json = serde_json::to_string_pretty(&facts)?;
-        let facts_path = entry.path().with_added_extension("facts.json");
+        let facts_path = file_path.with_added_extension("facts.json");
         tokio::fs::write(facts_path, facts_json).await?;
 
         let deps_json = serde_json::to_string_pretty(&deps)?;
-        let deps_path = entry.path().with_added_extension("deps.json");
+        let deps_path = file_path.with_added_extension("deps.json");
         tokio::fs::write(deps_path, deps_json).await?;
     }
 
@@ -364,6 +374,7 @@ async fn extract_deps(
     root_dir: &Path,
     url: &Url,
     num_lines: usize,
+    file_set: &HashSet<PathBuf>,
 ) -> Result<HashSet<schema::Dependency>> {
     let mut deps = HashSet::new();
 
@@ -418,6 +429,10 @@ async fn extract_deps(
                 let Ok(rel_path) = file_path.strip_prefix(root_dir) else {
                     continue;
                 };
+
+                if !file_set.contains(&file_path) {
+                    continue;
+                }
 
                 let package_path = rel_path.parent().unwrap().to_string_lossy().to_string();
 
